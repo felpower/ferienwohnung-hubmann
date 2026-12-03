@@ -1,17 +1,26 @@
 const GA_MEASUREMENT_ID = "G-CEP45LES55";
-const COOKIE_CONSENT_KEY = "fw_cookie_consent_v1";
-let analyticsLoaded = false;
+// The published Google tag also sets an Analytics cookie for this destination.
+const GA_LINKED_MEASUREMENT_ID = "G-QFC836M56Q";
+const COOKIE_CONSENT_KEY = "fw_cookie_consent_v2";
+const CONSENT_MAX_AGE = 180 * 24 * 60 * 60 * 1000;
+const ANALYTICS_COOKIE_NAME = /^_ga(?:_([A-Z0-9]+))?$/i;
+const analyticsDestinations = new Set([GA_MEASUREMENT_ID, GA_LINKED_MEASUREMENT_ID]);
+let analyticsScript;
+let analyticsEnabled = false;
+let sessionConsent;
 
 function getStoredConsent() {
-  try {
-    const raw = window.localStorage.getItem(COOKIE_CONSENT_KEY);
-    if (!raw) {
-      return null;
-    }
+  if (sessionConsent) {
+    return sessionConsent.expiresAt > Date.now() ? sessionConsent.analytics : null;
+  }
 
-    const parsed = JSON.parse(raw);
-    if (typeof parsed?.analytics === "boolean") {
-      return parsed.analytics;
+  try {
+    const stored = JSON.parse(window.localStorage.getItem(COOKIE_CONSENT_KEY));
+    if (typeof stored?.analytics === "boolean" && Number.isFinite(stored.expiresAt) && stored.expiresAt > Date.now()) {
+      return stored.analytics;
+    }
+    if (stored) {
+      window.localStorage.removeItem(COOKIE_CONSENT_KEY);
     }
   } catch (error) {
     return null;
@@ -23,18 +32,20 @@ function getStoredConsent() {
 function saveConsent(analyticsEnabled) {
   const payload = {
     analytics: analyticsEnabled,
-    timestamp: Date.now(),
+    expiresAt: Date.now() + CONSENT_MAX_AGE,
   };
 
   try {
     window.localStorage.setItem(COOKIE_CONSENT_KEY, JSON.stringify(payload));
+    sessionConsent = undefined;
   } catch (error) {
-    // Ignore storage errors and continue with runtime state.
+    sessionConsent = payload;
   }
 }
 
 function loadAnalytics() {
-  if (analyticsLoaded || !GA_MEASUREMENT_ID) {
+  if (analyticsScript) {
+    window.gtag("event", "page_view");
     return;
   }
 
@@ -45,106 +56,198 @@ function loadAnalytics() {
 
   window.gtag("js", new Date());
   window.gtag("config", GA_MEASUREMENT_ID, {
-    anonymize_ip: true,
+    allow_google_signals: false,
+    allow_ad_personalization_signals: false,
   });
 
-  const gaScript = document.createElement("script");
-  gaScript.async = true;
-  gaScript.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(GA_MEASUREMENT_ID)}`;
-  document.head.appendChild(gaScript);
-  analyticsLoaded = true;
+  analyticsScript = document.createElement("script");
+  analyticsScript.async = true;
+  analyticsScript.src = `https://www.googletagmanager.com/gtag/js?id=${encodeURIComponent(GA_MEASUREMENT_ID)}`;
+  document.head.appendChild(analyticsScript);
 }
 
-function clearAnalyticsCookies() {
-  const cookieNames = document.cookie
+function clearAnalyticsCookies(cookieNames) {
+  const attributes = `Max-Age=0; Path=/; SameSite=Lax${location.protocol === "https:" ? "; Secure" : ""}`;
+  const host = location.hostname;
+  const rootDomain = host.replace(/^www\./, "");
+  cookieNames.forEach((name) => {
+    document.cookie = `${name}=; ${attributes}`;
+    document.cookie = `${name}=; ${attributes}; Domain=${host}`;
+    if (rootDomain !== host) {
+      document.cookie = `${name}=; ${attributes}; Domain=${rootDomain}`;
+    }
+  });
+}
+
+function applyAnalyticsConsent(enabled) {
+  const wasEnabled = analyticsEnabled;
+  const cookies = document.cookie
     .split(";")
     .map((cookie) => cookie.trim().split("=")[0])
-    .filter((name) => name === "_ga" || name.startsWith("_ga_"));
+    .filter((name) => ANALYTICS_COOKIE_NAME.test(name));
+  for (const name of cookies) {
+    const [, id] = ANALYTICS_COOKIE_NAME.exec(name);
+    if (id) {
+      analyticsDestinations.add(`G-${id}`);
+    }
+  }
 
-  const host = window.location.hostname;
-  const hostWithoutWww = host.startsWith("www.") ? host.slice(4) : host;
-  const domains = [host, `.${host}`, hostWithoutWww, `.${hostWithoutWww}`];
+  // Disable each destination before deleting its cookies, including on an already loaded page.
+  for (const id of analyticsDestinations) {
+    window[`ga-disable-${id}`] = !enabled;
+  }
 
-  cookieNames.forEach((name) => {
-    document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/`;
-    domains.forEach((domain) => {
-      document.cookie = `${name}=; expires=Thu, 01 Jan 1970 00:00:00 GMT; path=/; domain=${domain}`;
-    });
-  });
-}
-
-function removeCookieBanner() {
-  const banner = document.querySelector(".cookie-banner");
-  if (banner) {
-    banner.remove();
+  analyticsEnabled = enabled;
+  revokeAnalyticsButton.hidden = !enabled;
+  if (enabled) {
+    if (!wasEnabled) {
+      loadAnalytics();
+    }
+  } else {
+    clearAnalyticsCookies(cookies);
   }
 }
 
-function setCookieConsent(analyticsEnabled) {
-  const hadAnalytics = analyticsLoaded;
-  saveConsent(analyticsEnabled);
+const revokeAnalyticsButton = document.createElement("button");
+revokeAnalyticsButton.type = "button";
+revokeAnalyticsButton.className = "cookie-btn cookie-revoke";
+revokeAnalyticsButton.textContent = "Statistik widerrufen";
+revokeAnalyticsButton.hidden = true;
+document.body.appendChild(revokeAnalyticsButton);
 
-  if (analyticsEnabled) {
-    loadAnalytics();
-  }
-
-  if (!analyticsEnabled && hadAnalytics) {
-    clearAnalyticsCookies();
-  }
-
-  removeCookieBanner();
-
-  if (!analyticsEnabled && hadAnalytics) {
-    window.location.reload();
-  }
+function setCookieConsent(enabled) {
+  saveConsent(enabled);
+  applyAnalyticsConsent(enabled);
+  document.querySelector(".cookie-banner")?.remove();
 }
 
-function renderCookieBanner() {
-  if (document.querySelector(".cookie-banner")) {
+function renderCookieBanner(trigger) {
+  const existingBanner = document.querySelector(".cookie-banner");
+  if (existingBanner) {
+    if (trigger) {
+      existingBanner.focus();
+    }
     return;
   }
 
   const banner = document.createElement("section");
   banner.className = "cookie-banner";
-  banner.setAttribute("role", "dialog");
-  banner.setAttribute("aria-label", "Cookie-Einstellungen");
+  banner.tabIndex = -1;
+  banner.setAttribute("aria-labelledby", "cookie-banner-title");
   banner.innerHTML = `
     <div class="cookie-banner-inner">
-      <p>
-        Wir verwenden optionale Statistik-Cookies (Google Analytics), um die Website zu verbessern.
-        Diese werden erst nach Ihrer Einwilligung geladen.
-        <a href="/privacy-policy/">Mehr erfahren</a>
-      </p>
+      <div>
+        <h2 id="cookie-banner-title">Optionale Statistik</h2>
+        <p>
+          Mit Ihrer Einwilligung zählt Ferienwohnung Hubmann Besuche und erfolgreiche
+          Buchungsanfragen mit Google Analytics. Sie können jederzeit „Statistik widerrufen“ wählen.
+          <a href="/privacy-policy/#einwilligung">Datenschutzerklärung</a>
+        </p>
+      </div>
       <div class="cookie-banner-actions">
-        <button type="button" class="cookie-btn cookie-btn-secondary" data-cookie-decline>Nur notwendige</button>
-        <button type="button" class="cookie-btn cookie-btn-primary" data-cookie-accept>Alle akzeptieren</button>
+        <button type="button" class="cookie-btn" data-cookie-decline>${analyticsEnabled ? "Statistik widerrufen" : "Nur notwendige"}</button>
+        <button type="button" class="cookie-btn" data-cookie-accept>Statistik erlauben</button>
       </div>
     </div>
   `;
 
   document.body.appendChild(banner);
 
-  const acceptButton = banner.querySelector("[data-cookie-accept]");
-  const declineButton = banner.querySelector("[data-cookie-decline]");
-
-  acceptButton?.addEventListener("click", () => setCookieConsent(true));
-  declineButton?.addEventListener("click", () => setCookieConsent(false));
+  banner.querySelector("[data-cookie-accept]").addEventListener("click", () => {
+    setCookieConsent(true);
+    (trigger || revokeAnalyticsButton).focus();
+  });
+  banner.querySelector("[data-cookie-decline]").addEventListener("click", () => {
+    setCookieConsent(false);
+    trigger?.focus();
+  });
+  if (trigger) {
+    banner.focus();
+    banner.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        banner.remove();
+        trigger.focus();
+      }
+    });
+  }
 }
 
-function initConsentAndAnalytics() {
+revokeAnalyticsButton.addEventListener("click", () => {
+  setCookieConsent(false);
+  const confirmation = document.createElement("span");
+  confirmation.className = "cookie-confirmation";
+  confirmation.setAttribute("role", "status");
+  document.body.appendChild(confirmation);
+  requestAnimationFrame(() => {
+    confirmation.textContent = "Statistik ist deaktiviert.";
+  });
+  window.setTimeout(() => confirmation.remove(), 3500);
+});
+
+try {
+  window.localStorage.removeItem("fw_cookie_consent_v1");
+} catch (error) {
+  // The old consent is ignored even when browser storage is unavailable.
+}
+
+const storedConsent = getStoredConsent();
+applyAnalyticsConsent(storedConsent === true);
+if (storedConsent === null) {
+  renderCookieBanner();
+}
+
+function syncAnalyticsConsent() {
   const consent = getStoredConsent();
-
-  if (consent === true) {
-    loadAnalytics();
-    return;
+  if (analyticsEnabled !== (consent === true)) {
+    applyAnalyticsConsent(consent === true);
+    document.querySelector(".cookie-banner")?.remove();
   }
-
   if (consent === null) {
     renderCookieBanner();
   }
+  return consent;
 }
 
-initConsentAndAnalytics();
+window.addEventListener("storage", (event) => {
+  if (event.storageArea === window.localStorage && (event.key === COOKIE_CONSENT_KEY || event.key === null)) {
+    if (syncAnalyticsConsent() !== null) {
+      document.querySelector(".cookie-banner")?.remove();
+    }
+  }
+});
+window.addEventListener("pageshow", (event) => {
+  if (event.persisted) {
+    syncAnalyticsConsent();
+  }
+});
+document.addEventListener("visibilitychange", () => {
+  if (document.visibilityState === "visible" && analyticsEnabled) {
+    syncAnalyticsConsent();
+  }
+});
+
+document.querySelectorAll("[data-map-src]").forEach((map) => {
+  const toggleButton = map.querySelector("[data-map-toggle]");
+  const mapContent = map.querySelector("[data-map-content]");
+  toggleButton.hidden = false;
+
+  toggleButton.addEventListener("click", () => {
+    const isOpen = !mapContent.hidden;
+    if (isOpen) {
+      mapContent.replaceChildren();
+    } else {
+      const frame = document.createElement("iframe");
+      frame.className = "map-frame";
+      frame.title = map.dataset.mapTitle;
+      frame.referrerPolicy = "no-referrer";
+      frame.src = map.dataset.mapSrc;
+      mapContent.appendChild(frame);
+    }
+    mapContent.hidden = isOpen;
+    toggleButton.setAttribute("aria-expanded", String(!isOpen));
+    toggleButton.textContent = isOpen ? "Google Maps laden" : "Google Maps deaktivieren";
+  });
+});
 
 function setPriceText(id, value) {
   if (typeof value !== "string") {
@@ -201,7 +304,7 @@ initDynamicPrices();
 document.querySelectorAll("[data-cookie-settings]").forEach((link) => {
   link.addEventListener("click", (event) => {
     event.preventDefault();
-    renderCookieBanner();
+    renderCookieBanner(link);
   });
 });
 
@@ -292,7 +395,7 @@ if (statusTarget) {
     statusTarget.className = `form-status ${messages[status].type}`;
     statusTarget.classList.remove("is-hidden");
 
-    if (status === "sent" && typeof window.gtag === "function") {
+    if (status === "sent" && analyticsEnabled) {
       window.gtag("event", "booking_request_sent", {
         event_category: "contact",
         event_label: "booking_form",

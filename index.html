@@ -29,13 +29,7 @@
     <meta name="twitter:image" content="https://www.ferienwohnung-hubmann.at/assets/hubmann/hero.jpg" />
     <meta name="theme-color" content="#10342f" />
     <link rel="icon" href="./assets/hubmann/favicon.png" />
-    <link rel="preconnect" href="https://fonts.googleapis.com" />
-    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-    <link
-      href="https://fonts.googleapis.com/css2?family=Open+Sans:wght@400;600;700&family=DM+Serif+Display&display=swap"
-      rel="stylesheet"
-    />
-    <link rel="stylesheet" href="./styles.css" />
+    <link rel="stylesheet" href="./styles.css?v=2" />
     <script type="application/ld+json">
       {
         "@context": "https://schema.org",
@@ -287,12 +281,26 @@
 
       <section class="wp-section">
         <div class="container">
-          <iframe
-            class="map-frame"
-            loading="lazy"
-            src="https://maps.google.com/maps?q=9622%20Wei%C3%9Fbriach%20150&t=m&z=15&output=embed"
-            title="Karte zu 9622 Weißbriach 150"
-          ></iframe>
+          <div
+            class="map-embed"
+            data-map-src="https://maps.google.com/maps?q=9622%20Wei%C3%9Fbriach%20150&amp;t=m&amp;z=15&amp;output=embed"
+            data-map-title="Karte zu 9622 Weißbriach 150"
+          >
+            <div class="map-placeholder">
+              <p id="map-privacy">
+                Mit dem Laden der Karte stimmen Sie zu, dass Google Ihre IP-Adresse und Browserdaten erhält.
+                Google kann dabei Cookies verwenden.
+              </p>
+              <div class="map-actions">
+                <button type="button" class="cookie-btn" data-map-toggle
+                  aria-expanded="false" aria-controls="map-content" aria-describedby="map-privacy" hidden>
+                  Google Maps laden
+                </button>
+                <a href="/privacy-policy/#google-maps">Datenschutz zu Google Maps</a>
+              </div>
+            </div>
+            <div id="map-content" data-map-content hidden></div>
+          </div>
         </div>
       </section>
     </main>
@@ -304,7 +312,7 @@
           <a href="./">Start</a>
           <a href="./kontakt/">Kontakt</a>
           <a href="./privacy-policy/">Impressum</a>
-          <a href="#" data-cookie-settings>Cookie-Einstellungen</a>
+          <a href="/privacy-policy/#einwilligung" data-cookie-settings>Cookie-Einstellungen</a>
           <a href="./admin-prices.php" class="admin-link" title="Admin">⚙</a>
         </nav>
       </div>
@@ -383,6 +391,6 @@
       }
     </script>
 
-    <script src="./app.js"></script>
+    <script src="./app.js?v=2"></script>
   </body>
 </html>
